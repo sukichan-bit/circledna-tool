@@ -755,7 +755,7 @@ function stripHkPrefix(phone){
   else if(p.startsWith("852") && p.length > 8) p = p.slice(3);
   return p;
 }
-function sfAddress(o){ return [o.shipAddr2, o.shipAddr1, o.shipCity].map(v=>(v||"").trim()).filter(Boolean).join(", "); }
+function sfAddress(o){ o = o || {}; return [o.shipAddr2, o.shipAddr1, o.shipCity].map(v=>(v||"").trim()).filter(Boolean).join(", "); }
 function textSafe(value){
   const s = String(value==null?"":value).trim();
   return /^0\d/.test(s) ? "'"+s : s;
@@ -976,15 +976,20 @@ function buildSfExport(records, cfg, wantNoInventory){
     const so = rec.shopify;
     const addr = sfAddress(so);
     const phone = stripHkPrefix(rec.phone);
+    // A B2B order placed directly in D365 has no Shopify reference at all
+    // (blank, not just unmatched) — fall back to the D365 sales order
+    // number so the warehouse still gets a usable reference instead of
+    // a bare "-re".
+    const erpOrder = `${rec.d365.shopifyRef || rec.d365.salesOrder}-re`;
     for(const kit of expandKitRows(rec)){
       lineNum++;
       const itemName = cfg.skuToSfItemName[kit.sku] || kit.sku;
       rows.push([
         cfg.sfFixed.warehouseCode, cfg.sfFixed.companyCode, cfg.sfFixed.monthlyAccount, String(lineNum),
-        cfg.sfFixed.sfOrderType, cfg.sfFixed.paymentOfCharge, `${rec.d365.shopifyRef}-re`,
+        cfg.sfFixed.sfOrderType, cfg.sfFixed.paymentOfCharge, erpOrder,
         cfg.sfFixed.carrier, cfg.sfFixed.carrierProduct, "", cfg.sfFixed.receiverProvince, cfg.sfFixed.receiverCity,
         "", addr, "", cfg.sfFixed.attr01, "", cfg.sfFixed.insured, "", itemName, itemName, 1, "", "",
-        so.shipName, phone, phone, cfg.sfFixed.orderNotes, "", "", "", "", "", "", "", cfg.sfFixed.returnService, ""
+        so?so.shipName:"", phone, phone, cfg.sfFixed.orderNotes, "", "", "", "", "", "", "", cfg.sfFixed.returnService, ""
       ]);
     }
   }
@@ -2689,9 +2694,14 @@ function renderExport(){
     </div>`).join("");
   items.forEach(it=>{
     document.querySelector(`[data-download="${it.key}"]`).onclick = ()=>{
-      const sheets = it.build();
-      writeWorkbook(sheets, it.filename);
-      recordGenerated(date, it.key);
+      try{
+        const sheets = it.build();
+        writeWorkbook(sheets, it.filename);
+        recordGenerated(date, it.key);
+      }catch(err){
+        toast(`Failed to generate ${it.filename}: ${err.message}`);
+        throw err; // still surface the real error + stack trace in the console for debugging
+      }
     };
     document.querySelector(`[data-dispatch="${it.key}"]`).onclick = ()=> markDispatched(date, it.key);
   });
