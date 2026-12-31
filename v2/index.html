@@ -927,6 +927,30 @@ function buildRecords(d365Rows, shopifyOrders, cfg){
   }
   return records;
 }
+// A single order can have more than one D365 line — e.g. one Premium kit
+// plus one Vital V2 kit. FedEx/SF hold no inventory for Vital V2 (see
+// noInventorySkus), so routed independently that line would land in the
+// Manual fulfillment workbook while the Premium line went out through the
+// automated FedEx/SF file — two separate shipments for what was one
+// order. Whenever ANY line in an order is a no-inventory SKU, every line
+// of that order is treated as no-inventory too, so the whole order goes
+// to Manual fulfillment together. Orders are grouped by Shopify reference,
+// falling back to the D365 sales order number for B2B orders that have no
+// Shopify reference at all (same identity rule used for the SF export's
+// own fallback) — a record with neither is left on its own, never grouped
+// with another blank-keyed record just because both are blank.
+function propagateNoInventoryAcrossOrder(records){
+  const orderKey = rec => rec.d365.shopifyRef || rec.d365.salesOrder || "";
+  const noInventoryOrders = new Set();
+  for(const rec of records){
+    const key = orderKey(rec);
+    if(key && rec.noInventory) noInventoryOrders.add(key);
+  }
+  for(const rec of records){
+    const key = orderKey(rec);
+    if(key && noInventoryOrders.has(key)) rec.noInventory = true;
+  }
+}
 function effStatus(rec){ return (rec.override && rec.override.released) ? "READY" : rec.status; }
 // Manually-edited Address Line 1/2 (typed on the Resolve tab) take priority
 // over the auto-split result once set, so a corrected address actually
@@ -3009,6 +3033,7 @@ document.getElementById("btnProcess").addEventListener("click", ()=>{
   document.getElementById("dateLabel").textContent = "Processing date: "+date;
   STATE.records = buildRecords(uploaded.d365, uploaded.shopify, CONFIG);
   mergeOneOffOrders(date, STATE.records);
+  propagateNoInventoryAcrossOrder(STATE.records);
   STATE.records.sort((a,b) => orderNumForSort(a.d365.shopifyRef) - orderNumForSort(b.d365.shopifyRef));
   STATE.shopifyOrders = uploaded.shopify;
   STATE.processed = true;
